@@ -1,9 +1,10 @@
 
+
 document.addEventListener("DOMContentLoaded", () => {
 
-    // =====================================
-    // SUPABASE
-    // =====================================
+    // =========================================
+    // 1. CONFIGURAÇÃO SUPABASE
+    // =========================================
 
     const SUPABASE_URL =
         "https://kkcfwlczfdkvftrfbzeg.supabase.co";
@@ -11,145 +12,166 @@ document.addEventListener("DOMContentLoaded", () => {
     const SUPABASE_KEY =
         "sb_publishable_4V9SjvnLv-if3xJC0U48FA_zkbZkDBq";
 
+    const TABELA = "usuarios";
+
     if (!window.supabase) {
-        console.error("Biblioteca Supabase não carregada.");
+        console.error("NEGATIVO: Biblioteca Supabase não carregada.");
         return;
     }
 
-    const supabaseClient = window.supabase.createClient(
+    const db = window.supabase.createClient(
         SUPABASE_URL,
-        SUPABASE_KEY,
-        {
-            auth: {
-                persistSession: true,
-                autoRefreshToken: true,
-                detectSessionInUrl: true
-            }
-        }
+        SUPABASE_KEY
     );
 
-    // =====================================
-    // ELEMENTOS HTML
-    // =====================================
+    // =========================================
+    // 2. ELEMENTOS HTML
+    // =========================================
 
     const formulario = document.getElementById("formCliente");
     const status = document.getElementById("status");
     const btnSalvar = document.getElementById("btnSalvar");
 
-    if (!formulario || !status || !btnSalvar) {
-        console.error("Verifique os IDs do formulário HTML.");
+    const grid = document.getElementById("dataGridView");
+    const btnTestar = document.getElementById("btnTestarConexao");
+    const btnAtualizar = document.getElementById("btnAtualizar");
+
+    if (!formulario || !status || !btnSalvar || !grid) {
+        console.error("NEGATIVO: Elementos HTML não encontrados.");
         return;
     }
 
-    function mostrarStatus(mensagem, tipo = "") {
+    // =========================================
+    // 3. MENSAGENS
+    // =========================================
+
+    function retornoPositivo(mensagem) {
+        status.textContent = "POSITIVO: " + mensagem;
+        status.className = "sucesso";
+        console.log("POSITIVO:", mensagem);
+    }
+
+    function retornoNegativo(mensagem) {
+        status.textContent = "NEGATIVO: " + mensagem;
+        status.className = "erro";
+        console.error("NEGATIVO:", mensagem);
+    }
+
+    function retornoCarregando(mensagem) {
         status.textContent = mensagem;
-        status.className = tipo;
+        status.className = "carregando";
     }
 
     function validarEmail(email) {
         return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email);
     }
 
-    // Evita finalizar o mesmo cadastro simultaneamente
-    let finalizando = false;
+    // =========================================
+    // 4. PREENCHER DATAGRIDVIEW
+    // =========================================
 
-    // =====================================
-    // FINALIZAR APOS CONFIRMACAO
-    // =====================================
+    function preencherDataGrid(usuarios) {
 
-    async function finalizarCadastro(session) {
+        const thead = grid.querySelector("thead");
+        const tbody = grid.querySelector("tbody");
 
-        if (finalizando || !session) return;
+        if (!thead || !tbody) {
+            throw new Error("Tabela precisa possuir thead e tbody.");
+        }
 
-        const usuario = session.user;
+        thead.replaceChildren();
+        tbody.replaceChildren();
 
-        // Exigir confirmacao real do email
-        if (!usuario.email_confirmed_at) {
-            mostrarStatus(
-                "Seu email ainda não foi confirmado.",
-                "erro"
-            );
+        if (usuarios.length === 0) {
+
+            const tr = document.createElement("tr");
+            const td = document.createElement("td");
+
+            td.textContent = "Nenhum usuário cadastrado.";
+            td.colSpan = 4;
+
+            tr.appendChild(td);
+            tbody.appendChild(tr);
+
             return;
         }
 
-        const nome = usuario.user_metadata?.nome;
-        const telefone = usuario.user_metadata?.telefone;
+        const colunas = Object.keys(usuarios[0]);
 
-        if (!nome || !telefone || !usuario.email) {
-            mostrarStatus(
-                "Não foi possível recuperar os dados do cadastro.",
-                "erro"
-            );
-            return;
-        }
+        // Cabeçalho
+        const trCabecalho = document.createElement("tr");
 
-        finalizando = true;
+        colunas.forEach(coluna => {
+
+            const th = document.createElement("th");
+            th.textContent = coluna.toUpperCase();
+
+            trCabecalho.appendChild(th);
+        });
+
+        thead.appendChild(trCabecalho);
+
+        // Registros
+        usuarios.forEach(usuario => {
+
+            const tr = document.createElement("tr");
+
+            colunas.forEach(coluna => {
+
+                const td = document.createElement("td");
+
+                const valor = usuario[coluna];
+
+                td.textContent =
+                    valor === null || valor === undefined
+                        ? ""
+                        : String(valor);
+
+                tr.appendChild(td);
+            });
+
+            tbody.appendChild(tr);
+        });
+    }
+
+    // =========================================
+    // 5. CONSULTAR USUÁRIOS
+    // =========================================
+
+    async function consultarUsuarios() {
+
+        retornoCarregando("Consultando usuários...");
 
         try {
 
-            mostrarStatus(
-                "Email confirmado! Finalizando cadastro...",
-                "carregando"
+            const { data, error } = await db
+                .from(TABELA)
+                .select("*");
+
+            if (error) throw error;
+
+            preencherDataGrid(data || []);
+
+            retornoPositivo(
+                "Consulta realizada! " +
+                data.length + " usuário(s) encontrado(s)."
             );
 
-            // Verificar perfil existente
-            const { data: perfil, error: erroBusca } =
-                await supabaseClient
-                    .from("usuarios")
-                    .select("id")
-                    .eq("auth_user_id", usuario.id)
-                    .maybeSingle();
-
-            if (erroBusca) throw erroBusca;
-
-            // Não duplicar perfil
-            if (perfil) {
-                mostrarStatus(
-                    "Sua conta já está cadastrada e confirmada!",
-                    "sucesso"
-                );
-                return;
-            }
-
-            // Criar perfil após confirmação
-            const { error: erroCadastro } =
-                await supabaseClient
-                    .from("usuarios")
-                    .insert({
-                        auth_user_id: usuario.id,
-                        nome: nome,
-                        email: usuario.email.toLowerCase(),
-                        telefone: telefone
-                    });
-
-            if (erroCadastro) throw erroCadastro;
-
-            mostrarStatus(
-                "Cadastro concluído! Seu email foi confirmado.",
-                "sucesso"
-            );
-
-            formulario.reset();
-
-            console.log("Perfil criado:", usuario.id);
+            return true;
 
         } catch (erro) {
 
-            mostrarStatus(
-                "Erro ao finalizar cadastro: " + erro.message,
-                "erro"
+            retornoNegativo(
+                "Falha na consulta: " + erro.message
             );
 
-            console.error("Erro no perfil:", erro);
-
-        } finally {
-            finalizando = false;
+            return false;
         }
     }
 
-    // =====================================
-    // ENVIAR LINK DE CONFIRMACAO
-    // =====================================
+    // =========================================
+    // 6. CADASTRAR USUÁRIO
+    // =========================================
 
     formulario.addEventListener("submit", async (evento) => {
 
@@ -157,79 +179,61 @@ document.addEventListener("DOMContentLoaded", () => {
 
         if (btnSalvar.disabled) return;
 
-        const nome =
-            document.getElementById("nome").value.trim();
+        const nome = document.getElementById("nome")
+            .value.trim();
 
-        const email =
-            document.getElementById("email").value
-                .trim()
-                .toLowerCase();
+        const email = document.getElementById("email")
+            .value.trim().toLowerCase();
 
-        const telefone =
-            document.getElementById("telefone").value.trim();
+        const telefone = document.getElementById("telefone")
+            .value.trim();
 
         if (!nome || !email || !telefone) {
-            mostrarStatus(
-                "Preencha todos os campos.",
-                "erro"
-            );
+            retornoNegativo("Preencha todos os campos.");
             return;
         }
 
         if (!validarEmail(email)) {
-            mostrarStatus(
-                "Digite um endereço de email válido.",
-                "erro"
-            );
+            retornoNegativo("Digite um e-mail válido.");
             return;
         }
 
         btnSalvar.disabled = true;
 
-        mostrarStatus(
-            "Enviando link de confirmação...",
-            "carregando"
-        );
+        retornoCarregando("Cadastrando usuário...");
 
         try {
 
-            const redirectURL =
-                window.location.origin +
-                window.location.pathname;
-
-            const { error } =
-                await supabaseClient.auth.signInWithOtp({
-
+            const { error } = await db
+                .from(TABELA)
+                .insert({
+                    nome: nome,
                     email: email,
-
-                    options: {
-                        shouldCreateUser: true,
-                        emailRedirectTo: redirectURL,
-
-                        data: {
-                            nome: nome,
-                            telefone: telefone
-                        }
-                    }
+                    telefone: telefone
                 });
 
             if (error) throw error;
 
-            mostrarStatus(
-                "Solicitação enviada! Verifique seu email e clique no link de confirmação. Confira também a caixa de spam.",
-                "sucesso"
-            );
-
             formulario.reset();
+
+            // Atualizar a grade
+            const consultaOK = await consultarUsuarios();
+
+            if (consultaOK) {
+                retornoPositivo(
+                    "Usuário cadastrado e exibido com sucesso!"
+                );
+            } else {
+                retornoPositivo(
+                    "Usuário cadastrado, mas não foi possível atualizar a grade."
+                );
+            }
 
         } catch (erro) {
 
-            mostrarStatus(
-                "Erro ao enviar confirmação: " + erro.message,
-                "erro"
+            retornoNegativo(
+                "Não foi possível cadastrar: " + erro.message
             );
-
-            console.error(erro);
 
         } finally {
 
@@ -238,39 +242,63 @@ document.addEventListener("DOMContentLoaded", () => {
         }
     });
 
-    // =====================================
-    // DETECTAR CONFIRMACAO DO EMAIL
-    // =====================================
+    // =========================================
+    // 7. TESTAR CONEXÃO
+    // =========================================
 
-    supabaseClient.auth.onAuthStateChange(
-        (evento, session) => {
+    async function testarConexao() {
 
-            if (evento === "SIGNED_IN" && session) {
+        if (btnTestar) btnTestar.disabled = true;
 
-                // Executar fora do callback de autenticação
-                setTimeout(() => {
-                    finalizarCadastro(session);
-                }, 0);
+        retornoCarregando("Testando conexão com Supabase...");
 
-            }
+        try {
+
+            const { error } = await db
+                .from(TABELA)
+                .select("*")
+                .limit(1);
+
+            if (error) throw error;
+
+            retornoPositivo(
+                "Conexão com Supabase estabelecida!"
+            );
+
+        } catch (erro) {
+
+            retornoNegativo(
+                "Falha na conexão: " + erro.message
+            );
+
+        } finally {
+
+            if (btnTestar) btnTestar.disabled = false;
+
         }
-    );
+    }
 
-    // Verificar sessao ao abrir a pagina
-    supabaseClient.auth.getSession().then(
-        ({ data, error }) => {
+    // =========================================
+    // 8. BOTÕES
+    // =========================================
 
-            if (error) {
-                console.error(error);
-                return;
-            }
+    if (btnTestar) {
+        btnTestar.addEventListener("click", testarConexao);
+    }
 
-            if (data.session) {
-                finalizarCadastro(data.session);
-            }
-        }
-    );
+    if (btnAtualizar) {
+        btnAtualizar.addEventListener(
+            "click",
+            consultarUsuarios
+        );
+    }
 
-    console.log("Sistema de cadastro iniciado.");
+    // =========================================
+    // 9. INICIALIZAÇÃO
+    // =========================================
+
+    console.log("Sistema de usuários iniciado.");
+
+    consultarUsuarios();
 
 });
